@@ -52,7 +52,8 @@ dsh plugin --profile desktop add dsh-circadian
 装完重启一次 DSH（bundle 型插件，patch 要重新合成）。
 
 第一次启动时插件会**自己检查并安装心跳用的计划任务**（Windows，任务名 `DshCircadianTick`，
-`schtasks /SC MINUTE /MO 5`，用 `pythonw.exe` 跑，不闪黑框）。不想让它自己装就设 `tickAutoInstall: false`。
+`schtasks /SC MINUTE /MO 5`，用 `pythonw.exe` 跑，不闪黑框；建完再用 PowerShell
+把电池限制那两条改掉）。不想让它自己装就设 `tickAutoInstall: false`。
 
 别的系统（Linux / macOS）没有内置定时，自己挂一条：
 
@@ -118,6 +119,8 @@ clock_tick_setup  action=install
 ## 边界
 
 - **心跳只在 Windows 上自动装。** 别的系统自己挂 cron，或用 `clock_tick_setup` 看得出的提示。
+- **计划任务里的 `--db` 是绝对路径**，钉死在建任务那一刻。换了 profile 或挪了库，
+  重新跑一次 `clock_tick_setup action=install`。
 - **机器休眠时计划任务不跑**，醒来会补一次；补不上的那段就是空档，会算成睡了。
 - **`beat` 表刚建的那几天**没有历史，所以「醒来时间」从最早那一拍算，别当真。
 - **换机器**：库跟着 profile 走。旧账可以用 `--add "2026-11-18,6.5"` 补。

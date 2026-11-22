@@ -117,13 +117,20 @@ schtasks /Create /SC MINUTE /MO 5 /TN DshCircadianTick /TR "\"...pythonw.exe\" \
 三个细节：
 
 1. **用 `pythonw.exe` 不用 `python.exe`** —— 否则每五分钟闪一个黑框。
-2. **关掉电池限制**（`DisallowStartIfOnBatteries` / `StopIfGoingOnBatteries`）——
+2. **电池那两条要改掉**（`DisallowStartIfOnBatteries` / `StopIfGoingOnBatteries`）——
    笔记本上省电策略会把这个任务掐掉，而那正是最需要心跳的时候。
 3. **`StartWhenAvailable`** —— 错过的时间点开机后补跑。
 
-这几个开关 `schtasks` 命令行改不了，得走 `Register-ScheduledTask` 或者
-`ScheduledTasks` COM。这个插件只用了 `schtasks` 能改的那部分，
-剩下的写在「装的时候顺手提示」里 —— 宁可少做，不要装一个假的。
+这三条 `schtasks /Create` 都设不了，建完得再用 PowerShell 的
+`Set-ScheduledTask` 改一次 Settings。实测（11/22）：建完立刻查，三条都是默认值
+（True / True / False），改完再查才是 False / False / True。
+
+**还有一处比电池更隐蔽的坑：`--db` 必须显式写进任务命令里。**
+
+计划任务是**另一个进程**，它的环境里没有 `DSH_PROFILE_DIR`、也没有 `DSH_PROFILE`。
+靠 `default_db()` 的回退，它会落到 `~/.dsh/profiles/desktop/.memory/clock.db` ——
+单 profile 的人恰好是对的，于是这个 bug 只在别人那儿才现形。所以装任务时一律把
+解析出来的绝对路径钉进命令行。
 
 失败要有痕：`--tick` 是没窗口的后台进程，出问题没人看得见。
 所以它往 `.memory/clock_tick.log` 写一行 `ok` 或 `fail: ...`，只留最后 500 行。

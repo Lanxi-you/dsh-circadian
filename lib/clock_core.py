@@ -364,6 +364,33 @@ def tick_status():
     return out
 
 
+def _ps(script):
+    """跑一段 PowerShell（无窗口）。"""
+    try:
+        p = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, encoding="utf-8", errors="replace", timeout=90,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return p.returncode, ((p.stdout or "") + (p.stderr or "")).strip()
+    except Exception as e:
+        return 1, str(e)
+
+
+def _relax_battery(name):
+    """schtasks 建出来的任务，电池那两条默认是「不许跑」「一插电池就停」。
+    笔记本上那正好是最需要心跳的时候，所以建完要单独改 —— schtasks 改不了这两个开关。"""
+    script = (
+        "$s = Get-ScheduledTask -TaskName '%s';"
+        "$s.Settings.DisallowStartIfOnBatteries = $false;"
+        "$s.Settings.StopIfGoingOnBatteries = $false;"
+        "$s.Settings.StartWhenAvailable = $true;"
+        "$s.Settings.ExecutionTimeLimit = 'PT5M';"
+        "Set-ScheduledTask -TaskName '%s' -Settings $s.Settings | Out-Null;"
+        "Write-Output 'ok'"
+    ) % (name, name)
+    return _ps(script)
+
+
 def install_tick(db=None):
     if not _is_windows():
         return {"ok": False, "error": "只支持 Windows；别的系统请用 cron/launchd 调 --tick"}
@@ -371,21 +398,22 @@ def install_tick(db=None):
     if not py:
         return {"ok": False, "error": "找不到 python 解释器路径"}
     core = os.path.abspath(__file__)
-    db_arg = ' --db "%s"' % os.path.abspath(db or DEFAULT_DB) if db else ""
-    cmd = '"%s" "%s" --tick%s' % (py, core, db_arg)
+    # --db 一定要显式写进命令里。计划任务是**另一个进程**，拿不到 DSH_PROFILE_DIR，
+    # 光靠 default_db() 的回退会落到默认的 desktop —— 换个 profile 就悄悄写错库。
+    target_db = os.path.abspath(db or DEFAULT_DB)
+    cmd = '"%s" "%s" --tick --db "%s"' % (py, core, target_db)
     code, text = _schtasks([
         "/Create", "/F", "/SC", "MINUTE", "/MO", str(BUCKET // 60),
         "/TN", TASK_NAME, "/TR", cmd,
     ])
     result = {"ok": code == 0, "task": TASK_NAME, "command": cmd, "output": text.strip()[:400]}
     if code == 0:
-        # 笔记本上电池省电会把这个任务掐掉，那正是最需要心跳的时候
-        _schtasks([
-            "/Change", "/TN", TASK_NAME,
-            "/DISABLE", "false", "/IT",
-        ])
-        # 错过的时间点开机后补跑一次
-        _schtasks(["/Change", "/TN", TASK_NAME, "/RI", "0"])
+        rc, msg = _relax_battery(TASK_NAME)
+        result["battery_relaxed"] = rc == 0
+        if rc != 0:
+            result["battery_note"] = (
+                "电池那两条没改成（Disallow/StopIfGoingOnBatteries 仍是 true），"
+                "笔记本上用电池时这个任务不会跑：" + msg[:200])
     return result
 
 

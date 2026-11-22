@@ -22,6 +22,8 @@
 
 ### 已知边界
 
-- 心跳的自动安装只覆盖 Windows（`schtasks`）。Linux / macOS 要自己挂 cron。
-- Windows 上电池省电相关的两个开关（`DisallowStartIfOnBatteries` / `StopIfGoingOnBatteries`）
-  `schtasks` 命令行改不了，需要 `Register-ScheduledTask`；这一版没做，只在文档里提示。
+- 心跳的自动安装只覆盖 Windows（`schtasks` + `Set-ScheduledTask`）。Linux / macOS 要自己挂 cron。
+- 电池那两条（`DisallowStartIfOnBatteries` / `StopIfGoingOnBatteries`）在建完之后
+  用 PowerShell 改，`schtasks` 本身改不了；改失败会在返回里给一条 `battery_note`，不静默。
+- 计划任务命令里钉死了 `--db <绝对路径>`。计划任务没有 profile 环境变量，
+  不钉的话换个 profile 会悄悄写到默认库。
