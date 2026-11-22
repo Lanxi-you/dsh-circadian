@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Circadian",
+    "description": "Reads how long the agent has been awake, how much energy is left and how long last night was, from real activity instead of a fixed schedule. A scheduled task drops the heartbeat; the plugin can also wake itself on a timer.",
+    "detail": "docs/DETAIL.md"
+  }
+}

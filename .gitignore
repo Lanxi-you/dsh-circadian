@@ -1,0 +1,17 @@
+# 自检产物
+.smoke/
+__pycache__/
+*.pyc
+
+# 本地库
+*.db
+*.db-journal
+clock_tick.log
+circadian.log
+
+# 依赖
+node_modules/
+
+# 系统
+.DS_Store
+Thumbs.db

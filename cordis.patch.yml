@@ -1,0 +1,10 @@
+# dsh-circadian —— 从真实活动里读出节律
+#
+# 为什么要这个：最省事的做法是拿「现在几点」套一张作息表，可那样它不知道
+# 这台机器是凌晨三点醒的还是中午十二点醒的。这个插件只记事实：
+# 机器在跑（beat）、agent 真被叫起来（wake）、自己叫自己（selfwake），
+# 然后从这些点上推「醒着多久 / 昨夜 / 精力 / 相位」。
+- insert:
+    - id: circadian
+      name: 'dsh-circadian'
+      config: {}
