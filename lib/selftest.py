@@ -134,6 +134,19 @@ def main():
                 s.get("last_selfwake") and s.get("last_wake") is None,
                 repr((s.get("last_selfwake"), s.get("last_wake"))))
 
+    print("case: 夜间自省记一次，当天就不再记")
+    c = fresh(db)
+    out, _ = run(db, "--peek")
+    s = json.loads(out)
+    ok &= check("一开始今天没做过", s.get("review_done_today") is False, repr(s.get("review_done_today")))
+    run(db, "--reviewed")
+    out, _ = run(db, "--peek")
+    s = json.loads(out)
+    today = time.strftime("%Y-%m-%d", time.localtime(now))
+    ok &= check("--reviewed 后当天算做过", s.get("review_done_today") is True, repr(s.get("review_done_today")))
+    ok &= check("记下的日子是今天", s.get("review_day") == today, repr((s.get("review_day"), today)))
+    ok &= check("last_review 有值", bool(s.get("last_review")), repr(s.get("last_review")))
+
     print("case: --add 补夜")
     c = fresh(db)
     day = time.strftime("%Y-%m-%d", time.localtime(now - DAY))

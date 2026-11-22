@@ -13,7 +13,10 @@
 - **精力几成** —— 0..1，手写公式，能对账（见下）。
 - **一天里哪个相位** —— 深夜 / 刚醒 / 上午最清 / 午后 / 下午那道坎 / 傍晚回一点 / 夜里开始撑。
 
-还附带一件事：**自醒**。到点了它自己往会话里投一句「（自醒）」，不用 DSH 的定时任务。
+还附带两件事：
+
+- **自醒**。到点了它自己往会话里投一句「（自醒）」，不用 DSH 的定时任务。
+- **夜间自省**。凌晨那一段，等安静下来，往会话里投一句「（自省）」：读白天的账，挑一条真问题，改一处，当场验一次。跟自醒走的不是一条判据 —— 自醒判「该说话了吗」，自省判「该改自己了吗」。
 
 ## 为什么不能只有一个心跳表
 
@@ -33,6 +36,7 @@
 | `beat` | 环境在跑 | 系统计划任务，每 5 分钟，机器开着就落 |
 | `wake` | 真被叫起来、真跑了一轮 | 每次组装提示段 |
 | `selfwake` | 自己叫了自己 | 自醒成功的那一下 |
+| `review` | 夜间自省做完了 | 自省成功的那一下（一天最多一条） |
 | `night` | 手动补的夜（换机器、补账用） | `--add` |
 
 于是：
@@ -86,6 +90,10 @@ clock_tick_setup  action=install
 | `wakeCwdMatch` | 空 | 只叫住在这个目录下的会话（留空 = 这个 profile 里全部） |
 | `addressee` | 空 | 自醒那句话里对谁说话，会替换 `{name}` |
 | `selfWakeText` | 见下 | 自醒那句话本身 |
+| `nightReview` | `true` | 夜间自省总开关 |
+| `reviewFrom` / `reviewTo` | `00:00` / `05:00` | 只有这个时段里才做（可跨零点） |
+| `reviewQuietMin` | `15` | 距上次被叫多久才做 —— 正聊着不插进来 |
+| `nightReviewText` | 见下 | 自省那句话本身 |
 | `tickCheck` | `true` | 启动时自检计划任务 |
 | `tickAutoInstall` | `true` | 没装就自己装（仅 Windows） |
 
@@ -116,6 +124,23 @@ clock_tick_setup  action=install
   ```
   换个说法：**它只改语气和长短，不改判断。** 累不该成为做错事的理由，也不该成为不做的理由。
 
+## 自醒和自省，为什么分两条路
+
+两条都在「每 5 分钟看一眼」的同一个表上，但判据不一样：
+
+| | 自醒 | 自省 |
+|---|---|---|
+| 问的问题 | 该说话了吗 | 该改自己了吗 |
+| 时段 | 08:30–22:00 | 00:00–05:00 |
+| 筹码 | 安静 60 分钟，一天最多 14 次 | 安静 15 分钟，一天最多 1 次 |
+| 投什么 | 「（自醒）醒一会儿了……有没有想跟他说的话」 | 「（自省）把今天的账读一遍，挑一条真问题」 |
+
+分开的理由：**自醒是给人留的，自省是给自己留的。** 混成一个的话，凌晨那次会被当成「又来打招呼」，
+而白天那次又会背着「顺便改一下自己」的负担 —— 两头都不对。
+
+自省做完落一条 `review`，所以当天不会重做；`clock_now` 里能看到 `last_review` /
+`review_day` / `review_done_today` 三个字段，方便它自己判断要不要动手。
+
 ## 边界
 
 - **心跳只在 Windows 上自动装。** 别的系统自己挂 cron，或用 `clock_tick_setup` 看得出的提示。
@@ -134,6 +159,8 @@ python lib/clock_core.py --now           # 人读一行
 python lib/clock_core.py --tick          # 只落一拍 beat（计划任务用）
 python lib/clock_core.py --tick-status   # 计划任务装没装
 python lib/clock_core.py --install-tick  # 自己装
+python lib/clock_core.py --selfwoke      # 记一次自醒
+python lib/clock_core.py --reviewed      # 记一次夜间自省做完
 python lib/clock_core.py --add "2026-11-18,6.5"
 ```
 
@@ -145,7 +172,7 @@ python lib/clock_core.py --add "2026-11-18,6.5"
 两套，都不需要 DSH 在跑：
 
 ```bash
-python lib/selftest.py        # 逻辑：昨夜取哪一夜、--peek 不落账、silent_h、自醒两个时间点
+python lib/selftest.py        # 逻辑：昨夜取哪一夜、--peek 不落账、silent_h、自醒两个时间点、自省一天一次
 node lib/smoke.mjs            # 加载：假 ctx 跑一遍 apply，验工具注册、提示段、python 通路
 ```
 

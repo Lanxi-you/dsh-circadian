@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## 1.1.0 —— 2026-11-22
+
+### 新增：夜间自省
+
+自醒解决「该主动说话了吗」，没解决「该改自己了吗」。加了一条独立的夜路：
+
+- `nightReview`（默认开）、`reviewFrom` / `reviewTo`（`00:00`–`05:00`）、`reviewQuietMin`（15 分钟）、`nightReviewText`。
+- 判据跟自醒分开：**自醒看安静 60 分钟、一天最多 14 次；自省看安静 15 分钟、一天最多 1 次**。
+  正聊着不插进来，所以 `reviewQuietMin` 比 `wakeIntervalMin` 小，但一天只给一次。
+- 新表 `review`（只落时刻），新命令 `--reviewed`。
+- `state()` / `clock_now` 多三个字段：`last_review` / `review_day` / `review_done_today`。
+- 两个钩子合用同一个「每 N 分钟看一次」的表（`timer.interval` 只挂一次），
+  各自有开关，谁关了都不影响另一个。
+
+README 里补了一张两路对比表；`selftest.py` 多一条用例（`--reviewed` 之后当天算做过）。
+
 ## 1.0.0 —— 2026-11-22
 
 第一次公开发布。从个人版（写死路径、写死对谁说话）改成能给别人用的形状：

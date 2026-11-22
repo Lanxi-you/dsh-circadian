@@ -90,6 +90,8 @@ class Clock:
         self.db.execute("CREATE TABLE IF NOT EXISTS wake(ts INTEGER PRIMARY KEY)")
         self.db.execute("CREATE TABLE IF NOT EXISTS night(day TEXT PRIMARY KEY, hours REAL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS selfwake(ts INTEGER PRIMARY KEY)")
+        # 夜间自省：凌晨那一段读白天的账、给自己改一处。一天最多记一次。
+        self.db.execute("CREATE TABLE IF NOT EXISTS review(ts INTEGER PRIMARY KEY)")
         self.db.commit()
 
     # ---- 落笔 ----
@@ -119,8 +121,17 @@ class Clock:
         except Exception:
             pass
 
+    def reviewed(self, ts=None):
+        """记一次夜间自省（做完了）。整秒存。"""
+        try:
+            self.db.execute("INSERT OR IGNORE INTO review(ts) VALUES(?)",
+                            (int(ts or time.time()),))
+            self.db.commit()
+        except Exception:
+            pass
+
     def last(self, table):
-        if table not in ("beat", "wake", "selfwake"):
+        if table not in ("beat", "wake", "selfwake", "review"):
             return None
         try:
             r = self.db.execute("SELECT MAX(ts) FROM %s" % table).fetchone()
@@ -238,6 +249,12 @@ class Clock:
         else:
             phase = "夜里开始撑"
 
+        # 夜间自省查重用：最近一次什么时候做的、今天做过没有
+        last_review = self.last("review")
+        today = time.strftime("%Y-%m-%d", time.localtime(now))
+        review_day = (time.strftime("%Y-%m-%d", time.localtime(last_review))
+                      if last_review else None)
+
         return {
             "at": time.strftime("%H:%M", time.localtime(now)),
             "awake_h": round(awake_h, 2),
@@ -251,6 +268,10 @@ class Clock:
             # 自醒要用的两个时间点：上次「有人/有事叫我」和上次「我自己叫自己」
             "last_wake": self.last("wake"),
             "last_selfwake": self.last("selfwake"),
+            # 夜间自省要用的两个：上次做的时刻、今天做过没
+            "last_review": last_review,
+            "review_done_today": bool(review_day and review_day == today),
+            "review_day": review_day,
             "now": int(now),
         }
 
@@ -434,6 +455,7 @@ def main():
     ap.add_argument("--tick", action="store_true", help="只落一拍 beat，什么都不输出")
     ap.add_argument("--woke", action="store_true", help="只落一个 wake")
     ap.add_argument("--selfwoke", action="store_true", help="记一次自醒，不落 beat/wake")
+    ap.add_argument("--reviewed", action="store_true", help="记一次夜间自省做完")
     ap.add_argument("--add", help='"2026-11-18,6.5" 补一条历史夜')
     ap.add_argument("--tick-status", action="store_true", help="计划任务装没装（JSON）")
     ap.add_argument("--install-tick", action="store_true", help="自己装计划任务（仅 Windows）")
@@ -465,6 +487,10 @@ def main():
         return
     if a.selfwoke:
         c.selfwoke()
+        c.close()
+        return
+    if a.reviewed:
+        c.reviewed()
         c.close()
         return
     if a.add:
