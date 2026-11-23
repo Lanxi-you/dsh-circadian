@@ -50,6 +50,11 @@ import time
 
 BUCKET = 300          # 心跳按五分钟对齐
 SLEEP_GAP_H = 5.0     # 两次心跳之间超过五小时，算睡了
+# 机器没关、人睡了：心跳照落，光看空档看不出来。用「没人来」当第二路证据——
+# 但只认压着夜里（23 点→次日 10 点）的那一段，白天的空档不算睡。
+WAKE_GAP_H = 6.0      # 六小时没人来
+NIGHT_HOURS = (23, 10)  # 夜里这一段的起（含）和止（不含）
+NIGHT_MIN_S = 4 * 3600  # 空档至少四个钟头压在这段夜里才算一夜
 FULL_NIGHT_H = 7.5    # 一夜睡满这么多，不欠
 WINDOW_DAYS = 7       # 欠觉按最近七天算
 TASK_NAME = "DshCircadianTick"
@@ -73,6 +78,22 @@ DEFAULT_DB = default_db()
 
 def _bucket(ts):
     return int(ts // BUCKET * BUCKET)
+
+
+def _night_seconds(a, b):
+    """[a, b] 里有多少秒落在那段夜里（23 点起、次日 10 点止，按整点粗算）。
+
+    用来分辨「整夜没人来」和「白天他上课去了」——后者也长，但不是睡。
+    """
+    lo, hi = NIGHT_HOURS
+    n = 0
+    t = int(a // 3600 * 3600)
+    while t < b:
+        h = time.localtime(t).tm_hour
+        if h >= lo or h < hi:
+            n += 3600
+        t += 3600
+    return n
 
 
 def _mkdirs(path):
@@ -154,12 +175,56 @@ class Clock:
                     # 空档不等于整段都在睡：关机前磨蹭、开机后发会儿呆也长这样，
                     # 所以按「空档减掉一小时」保守估
                     "hours": round(max(0.0, gap_h - 1.0), 2),
+                    "src": "beat",
                 })
         return out, rows
 
+    # ---- 机器没停、人睡了：心跳照落，只能从「没人来」看 ----
+    # 老判据只看心跳空档，撞上整夜开着机的那天就一路错到底：
+    # awake_h 从上一个开机点算起，能涨到三十几个钟头，精力被压到底。
+    def _wake_gaps(self, now, days=40):
+        since = int(now - days * 86400)
+        rows = [r[0] for r in self.db.execute(
+            "SELECT ts FROM wake WHERE ts>=? ORDER BY ts", (since,))]
+        out = []
+        for a, b in zip(rows, rows[1:]):
+            gap_h = (b - a) / 3600.0
+            if gap_h < WAKE_GAP_H:
+                continue
+            if _night_seconds(a, b) < NIGHT_MIN_S:
+                continue
+            out.append({
+                "from": int(a),
+                "to": int(b),
+                "hours": round(max(0.0, gap_h - 1.0), 2),
+                "src": "wake",
+            })
+        return out
+
+    def _sleep_gaps(self, now, days=40):
+        """两路合起来：心跳断（关机/休眠）＋ 人整夜没来（机器没关）。
+
+        同一夜两路都指向时按「开始那天」并成一条，小时数取大的，
+        结束点取晚的那个——醒来时间宁可变晚，不变早。
+        """
+        beat_gaps, rows = self._gaps(now, days)
+        byday = {}
+        for g in beat_gaps + self._wake_gaps(now, days):
+            d = time.strftime("%Y-%m-%d", time.localtime(g["from"]))
+            cur = byday.get(d)
+            if cur is None:
+                byday[d] = dict(g)
+            else:
+                cur["to"] = max(cur["to"], g["to"])
+                if g["hours"] > cur["hours"]:
+                    cur["hours"] = g["hours"]
+                    cur["src"] = g["src"]
+        mixed = sorted(byday.values(), key=lambda x: x["from"])
+        return mixed, rows
+
     def state(self, now=None):
         now = now or time.time()
-        gaps, rows = self._gaps(now)
+        gaps, rows = self._sleep_gaps(now)
 
         # 这一觉什么时候开始的：从最后一拍往回走，碰到超过五小时的空档就停，
         # 那个空档之后的第一拍就是醒来的起点。整段没有空档，就用最早那一拍。
@@ -168,6 +233,10 @@ class Clock:
             if (rows[i + 1] - rows[i]) / 3600.0 >= SLEEP_GAP_H:
                 awake_from = rows[i + 1]
                 break
+        # 机器没关那种夜，心跳里没有空档：后面那个睡眠段的结束点更晚，就以它为准。
+        for g in gaps:
+            if awake_from < g["to"] <= now:
+                awake_from = g["to"]
         awake_h = max(0.0, (now - awake_from) / 3600.0)
 
         # 这一段里有多少个五分钟格没有 wake ——「在」和「被叫起来」不是一回事。

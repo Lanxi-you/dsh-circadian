@@ -65,6 +65,20 @@ def beat_range(c, start, end, step=300):
     c.commit()
 
 
+def wake_at(c, start, end, step=1800):
+    t = start
+    while t <= end:
+        c.execute("INSERT OR IGNORE INTO wake(ts) VALUES(?)", (t // 300 * 300,))
+        t += step
+    c.commit()
+
+
+def local_midnight(ts):
+    """本地午夜。⚠️ 别拿 ts - ts%DAY 当午夜 —— epoch 零点在 +08 时区是早上八点。"""
+    lt = time.localtime(ts)
+    return int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)))
+
+
 def check(name, ok, detail=""):
     print(("  ok   " if ok else "  FAIL ") + name + ("" if ok else "  — " + detail))
     return ok
@@ -94,6 +108,34 @@ def main():
     ok &= check("手册补的那夜没被当成昨夜", s.get("last_night_h") != 9.2)
     ok &= check("nights 里两夜都在", s.get("nights") == 2, repr(s.get("nights")))
     ok &= check("昨夜日期正确", last_night_day is not None)
+
+    print("case: 机器没关、整夜没人来，也认成一夜（1.1.3）")
+    c = fresh(db)
+    today0 = local_midnight(now)
+    # 心跳从昨天傍晚连着落到现在 —— 机器一夜没关，心跳里压根没有空档
+    beat_range(c, today0 - 6 * 3600, now)
+    # 人：昨晚到 01:00 还在，01:00 之后睡了，09:00 才回来（空档 8 小时 → 7 小时睡）
+    wake_at(c, today0 - 5 * 3600, today0 + 3600)
+    wake_at(c, today0 + 9 * 3600, now)
+    out, err = run(db, "--peek")
+    s = json.loads(out)
+    got = s.get("awake_h", -1)
+    ok &= check("awake_h 从今早醒来算起，不是从昨天傍晚", got <= 13.0, repr(got))
+    ok &= check("昨夜按「没人来」推出来是 7.0 小时",
+                s.get("last_night_h") == 7.0, repr(s.get("last_night_h")))
+    ok &= check("精力没被三十几个钟头压到底", s.get("energy", 0) > 0.35, repr(s.get("energy")))
+
+    print("case: 白天的长空档不算睡（1.1.3）")
+    c = fresh(db)
+    beat_range(c, now - 12 * 3600, now)
+    # 他上午十点到下午四点一直没来（六个钟头），但那是白天，不是夜
+    ten = today0 + 10 * 3600
+    wake_at(c, now - 12 * 3600, ten - 600)
+    wake_at(c, ten + 6 * 3600, now)
+    out, _ = run(db, "--peek")
+    s = json.loads(out)
+    ok &= check("白天空档没被记成昨夜", s.get("last_night_h") is None, repr(s.get("last_night_h")))
+    ok &= check("awake_h 没被白天空档重置", s.get("awake_h", 0) >= 12.0, repr(s.get("awake_h")))
 
     print("case: --peek 不落 wake，--json 落")
     c = fresh(db)
