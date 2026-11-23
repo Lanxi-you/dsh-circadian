@@ -15,3 +15,5 @@ node_modules/
 # 系统
 .DS_Store
 Thumbs.db
+# 本地回滚点（改动前的备份，不进仓库）
+*.bak-*
