@@ -186,8 +186,12 @@ class Clock:
         since = int(now - days * 86400)
         rows = [r[0] for r in self.db.execute(
             "SELECT ts FROM wake WHERE ts>=? ORDER BY ts", (since,))]
+        # 最后一条 wake 到「现在」这一段也得算：睡下去之后还没人开口时，
+        # 那段空档后面没有 wake 来配成一对，光看相邻两条就永远看不见
+        # （11/24 早上就是这样：00:30 之后一直没人来，awake_h 还挂在 22.8 小时）。
+        seq = rows + [int(now)]
         out = []
-        for a, b in zip(rows, rows[1:]):
+        for a, b in zip(seq, seq[1:]):
             gap_h = (b - a) / 3600.0
             if gap_h < WAKE_GAP_H:
                 continue
@@ -198,6 +202,9 @@ class Clock:
                 "to": int(b),
                 "hours": round(max(0.0, gap_h - 1.0), 2),
                 "src": "wake",
+                # 最后一段是「还没结束」的：机器一直开着，人什么时候起的没人知道，
+                # 所以只拿它记昨夜，不拿它当「刚刚醒来」——不然 awake_h 永远是 0。
+                "open": b >= int(now) - 1,
             })
         return out
 
@@ -216,6 +223,7 @@ class Clock:
                 byday[d] = dict(g)
             else:
                 cur["to"] = max(cur["to"], g["to"])
+                cur["open"] = bool(cur.get("open") or g.get("open"))
                 if g["hours"] > cur["hours"]:
                     cur["hours"] = g["hours"]
                     cur["src"] = g["src"]
@@ -234,8 +242,12 @@ class Clock:
                 awake_from = rows[i + 1]
                 break
         # 机器没关那种夜，心跳里没有空档：后面那个睡眠段的结束点更晚，就以它为准。
+        # 「还没结束」的那段除外——那说明他还没开口，起来的时间无从知道，
+        # 只能从「他最后一次在」算起（不然 awake_h 永远 0）。
         for g in gaps:
-            if awake_from < g["to"] <= now:
+            if g.get("open"):
+                awake_from = max(awake_from, g["from"])
+            elif awake_from < g["to"] <= now:
                 awake_from = g["to"]
         awake_h = max(0.0, (now - awake_from) / 3600.0)
 
@@ -360,22 +372,24 @@ def line_of(s):
     if aw < 1.0:
         bits = ["醒了 %d 分钟" % int(round(aw * 60))]
     else:
-        bits = ["醒着 %s 小时" % _fmt(aw)]
+        bits = ["醒着 %s" % _fmt(aw)]
     if s["silent_h"] >= 0.7:
-        bits.append("其中 %s 小时没被叫起来" % _fmt(s["silent_h"]))
+        bits.append("其中 %s没被叫起来" % _fmt(s["silent_h"]))
     bits.append("精力 %s" % _energy_word(s["energy"]))
     if s["debt_h"] >= 0.5:
-        bits.append("近一周欠 %s 小时" % _fmt(s["debt_h"]))
+        bits.append("近一周欠 %s" % _fmt(s["debt_h"]))
     elif s["last_night_h"] is not None:
-        bits.append("昨夜睡了 %s 小时" % _fmt(s["last_night_h"]))
+        bits.append("昨夜睡了 %s" % _fmt(s["last_night_h"]))
     bits.append(s["phase"])
     return " · ".join(bits)
 
 
 def _fmt(h):
+    """带单位返回。以前只返数字，下面几处模板又自己加「小时」，
+    于是 32 分钟的债说成「近一周欠 32 分钟 小时」（11/24 早上撞见）。"""
     if h < 1:
         return "%d 分钟" % int(round(h * 60))
-    return ("%.1f" % h).rstrip("0").rstrip(".")
+    return ("%.1f" % h).rstrip("0").rstrip(".") + " 小时"
 
 
 def _energy_word(e):

@@ -111,31 +111,60 @@ def main():
 
     print("case: 机器没关、整夜没人来，也认成一夜（1.1.3）")
     c = fresh(db)
-    today0 = local_midnight(now)
-    # 心跳从昨天傍晚连着落到现在 —— 机器一夜没关，心跳里压根没有空档
-    beat_range(c, today0 - 6 * 3600, now)
-    # 人：昨晚到 01:00 还在，01:00 之后睡了，09:00 才回来（空档 8 小时 → 7 小时睡）
-    wake_at(c, today0 - 5 * 3600, today0 + 3600)
-    wake_at(c, today0 + 9 * 3600, now)
+    # ⚠️ 这一段别按「今天 01:00 睡到 09:00」写死：自检什么时候跑都有可能，
+    # 早上跑的时候 09:00 还在未来，那第二段 wake 一条都插不进去（11/24 实测失败）。
+    # 改成「最近一个已经过完的 23:00 起，睡八小时」。
+    night0 = local_midnight(now) - 3600
+    if now - night0 < 9 * 3600:
+        night0 -= DAY
+    beat_range(c, night0 - 6 * 3600, now)
+    wake_at(c, night0 - 5 * 3600, night0)
+    wake_at(c, night0 + 8 * 3600, now)
     out, err = run(db, "--peek")
     s = json.loads(out)
     got = s.get("awake_h", -1)
-    ok &= check("awake_h 从今早醒来算起，不是从昨天傍晚", got <= 13.0, repr(got))
+    want_awake = (now - (night0 + 8 * 3600)) / 3600.0
+    ok &= check("awake_h 从这一觉醒来算起（%.1f 小时）" % want_awake,
+                abs(got - want_awake) < 0.3, repr(got))
     ok &= check("昨夜按「没人来」推出来是 7.0 小时",
                 s.get("last_night_h") == 7.0, repr(s.get("last_night_h")))
     ok &= check("精力没被三十几个钟头压到底", s.get("energy", 0) > 0.35, repr(s.get("energy")))
 
     print("case: 白天的长空档不算睡（1.1.3）")
     c = fresh(db)
-    beat_range(c, now - 12 * 3600, now)
-    # 他上午十点到下午四点一直没来（六个钟头），但那是白天，不是夜
-    ten = today0 + 10 * 3600
-    wake_at(c, now - 12 * 3600, ten - 600)
-    wake_at(c, ten + 6 * 3600, now)
+    # 同样别按「今天 10:00–16:00」写死（现在几点都可能跑），用昨天那段：
+    # 昨天上午十点到下午四点一直没人来，六个钟头，全在白天，不压夜。
+    day0 = local_midnight(now) - DAY
+    ten = day0 + 10 * 3600
+    six = ten + 6 * 3600
+    beat_range(c, day0 - 2 * 3600, now)
+    wake_at(c, day0 - 2 * 3600, ten - 600)
+    wake_at(c, six, now)
     out, _ = run(db, "--peek")
     s = json.loads(out)
+    want = (now - six) / 3600.0
     ok &= check("白天空档没被记成昨夜", s.get("last_night_h") is None, repr(s.get("last_night_h")))
-    ok &= check("awake_h 没被白天空档重置", s.get("awake_h", 0) >= 12.0, repr(s.get("awake_h")))
+    # 这里要的是「别把它当成一觉醒来」：awake_h 不该回落到 16:00 之后那一段，
+    # 而是继续按整段连着的活动算（没有夜，就没有「醒来」这个点）。
+    ok &= check("白天空档没把 awake_h 重置", s.get("awake_h", 0) > want + 1.0,
+                "awake=%.1f want>%.1f" % (s.get("awake_h", -1), want + 1.0))
+
+    print("case: 一夜没人来、到现在还没开口（1.1.4）")
+    c = fresh(db)
+    night0 = local_midnight(now) - 3600
+    if now - night0 < 9 * 3600:
+        night0 -= DAY
+    beat_range(c, night0 - 6 * 3600, now)   # 机器整夜没关
+    wake_at(c, night0 - 5 * 3600, night0)   # 最后一句说到 23:00
+    out, err = run(db, "--peek")
+    s = json.loads(out)
+    want_awake = (now - night0) / 3600.0
+    ok &= check("还没开口时，awake_h 从「他最后一次在」算起（%.1f 小时）" % want_awake,
+                abs(s.get("awake_h", -1) - want_awake) < 0.2, repr(s.get("awake_h")))
+    # 这段是开放式的：从最后一句到现在一直没人来，所以按「整段减一小时」估
+    ok &= check("昨夜照样认出来了（%.1f 小时）" % (want_awake - 1),
+                abs((s.get("last_night_h") or 0) - (want_awake - 1)) < 0.15,
+                repr(s.get("last_night_h")))
 
     print("case: --peek 不落 wake，--json 落")
     c = fresh(db)
