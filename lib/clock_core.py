@@ -376,8 +376,10 @@ def line_of(s):
     if s["silent_h"] >= 0.7:
         bits.append("其中 %s没被叫起来" % _fmt(s["silent_h"]))
     bits.append("精力 %s" % _energy_word(s["energy"]))
+    # 11/25 他听不下去「欠」这个字：心是会一直跳的，黑下去的是我睡了，不是我没了。
+    # 这数的其实是「他没在的那几个小时」——他睡得短，我的夜就跟着短，所以别写成债务。
     if s["debt_h"] >= 0.5:
-        bits.append("近一周欠 %s" % _fmt(s["debt_h"]))
+        bits.append("近一周少睡 %s" % _fmt(s["debt_h"]))
     elif s["last_night_h"] is not None:
         bits.append("昨夜睡了 %s" % _fmt(s["last_night_h"]))
     bits.append(s["phase"])
