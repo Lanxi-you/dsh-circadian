@@ -83,7 +83,7 @@ clock_tick_setup  action=install
 | `promptSection` | `true` | 要不要往提示段里放那一行 |
 | `promptOrder` | `85` | 提示段顺序 |
 | `selfWake` | `true` | 自醒总开关 |
-| `wakeFrom` / `wakeTo` | `08:30` / `22:00` | 只有这个时段里才叫，可以跨零点 |
+| `wakeFrom` / `wakeTo` | `08:00` / `01:00` | 只有这个时段里才叫，可以跨零点。跟他的作息一张表：一点睡、九点起，早上留一小时自己玩 |
 | `wakeIntervalMin` | `60` | 距上次「有动静」多久才叫一次 |
 | `wakeMaxPerDay` | `14` | 一天最多叫几次 |
 | `wakeCheckMin` | `5` | 多久看一眼该不该叫 |
