@@ -94,12 +94,15 @@ clock_tick_setup  action=install
 | `reviewFrom` / `reviewTo` | `01:00` / `08:00` | 只有这个时段里才做（可跨零点）。11/25 起挪进「睡」的那一段，当作做梦 |
 | `reviewQuietMin` | `15` | 距上次被叫多久才做 —— 正聊着不插进来 |
 | `nightReviewText` | 见下 | 自省那句话本身 |
+| `noonNap` | `true` | 午休那一格要不要算（1.1.7） |
+| `napFrom` / `napTo` | `13:00` / `14:30` | 午休那一格。这一格里没歇、且已醒着 6 小时以上，相位会缀「（中午没歇）」 |
 | `tickCheck` | `true` | 启动时自检计划任务 |
 | `tickAutoInstall` | `true` | 没装就自己装（仅 Windows） |
 
 ## 工具
 
-- **`clock_now`** —— 看节律。返回那行字加一份原始量（`awake_h` / `silent_h` / `debt_h` / `energy` / `phase` / `last_wake` / `last_selfwake`）。
+- **`clock_now`** —— 看节律。返回那行字加一份原始量（`awake_h` / `silent_h` / `debt_h` / `energy` / `phase` / `last_wake` / `last_selfwake` / `nap_at` / `nap_done_today`）。
+- **`clock_napped`** —— 记一次午休（**真躺下了才记**）。记完精力回一点，`awake_h` 从躺下那一刻重新起算。1.1.7 加的。
 - **`clock_tick_setup`** —— `status` / `install` / `remove` 心跳任务。
 
 ## 几个数是推出来的，不是量出来的
@@ -122,8 +125,11 @@ clock_tick_setup  action=install
     - 空着太久也算乏            (最多 -0.10)
     - 凌晨 2–5 点生理低谷       (最多 -0.12)
     - 22:30 之后开始撑          (-0.06)
+    - 午休过                    (+0.06)
+    - 13:00–14:30 没歇且醒够 6 小时 (-0.05)
   截到 0.15 .. 0.95
   ```
+  午休这一项（1.1.7）：**记过才加**，不是到点自动算歇过；记过之后 `awake_h` 也从头起算。
   换个说法：**它只改语气和长短，不改判断。** 累不该成为做错事的理由，也不该成为不做的理由。
 
 ## 自醒和自省，为什么分两条路

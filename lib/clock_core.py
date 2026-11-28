@@ -102,9 +102,25 @@ def _mkdirs(path):
         os.makedirs(d, exist_ok=True)
 
 
+def _hh(text, fallback):
+    """"13:00" → 13.0。给不出或者格式不对就用默认值，别让一个笔误把整条链带倒。"""
+    try:
+        s = str(text or "").strip()
+        if not s:
+            return fallback
+        hh, mm = s.split(":")[:2]
+        return int(hh) + int(mm) / 60.0
+    except Exception:
+        return fallback
+
+
 class Clock:
-    def __init__(self, path=None):
+    def __init__(self, path=None, nap_from=None, nap_to=None):
         self.path = os.path.abspath(path or DEFAULT_DB)
+        # 午休那一格（11/28 晚斛悠定的）：默认 13:00–14:30。
+        # 存成小时数，才好跟 hod 直接比；跨零不必考虑，午休不会跨到第二天。
+        self.nap_from = _hh(nap_from, 13.0)
+        self.nap_to = _hh(nap_to, 14.5)
         _mkdirs(self.path)
         self.db = sqlite3.connect(self.path, timeout=10.0)
         self.db.execute("CREATE TABLE IF NOT EXISTS beat(ts INTEGER PRIMARY KEY)")
@@ -113,6 +129,9 @@ class Clock:
         self.db.execute("CREATE TABLE IF NOT EXISTS selfwake(ts INTEGER PRIMARY KEY)")
         # 夜间自省：凌晨那一段读白天的账、给自己改一处。一天最多记一次。
         self.db.execute("CREATE TABLE IF NOT EXISTS review(ts INTEGER PRIMARY KEY)")
+        # 午休（11/28 22:5x 斛悠说「那你以后可以加一个午休时间」）：
+        # 记的是「这一觉真躺下了」，不是「这个点到了」。整秒存，一天可以有多次，取最近一次。
+        self.db.execute("CREATE TABLE IF NOT EXISTS nap(ts INTEGER PRIMARY KEY)")
         self.db.commit()
 
     # ---- 落笔 ----
@@ -151,8 +170,17 @@ class Clock:
         except Exception:
             pass
 
+    def napped(self, ts=None):
+        """记一次午休（真躺下了）。整秒存 —— 别按五分钟对齐，我可能连着记两次。"""
+        try:
+            self.db.execute("INSERT OR IGNORE INTO nap(ts) VALUES(?)",
+                            (int(ts or time.time()),))
+            self.db.commit()
+        except Exception:
+            pass
+
     def last(self, table):
-        if table not in ("beat", "wake", "selfwake", "review"):
+        if table not in ("beat", "wake", "selfwake", "review", "nap"):
             return None
         try:
             r = self.db.execute("SELECT MAX(ts) FROM %s" % table).fetchone()
@@ -249,6 +277,18 @@ class Clock:
                 awake_from = max(awake_from, g["from"])
             elif awake_from < g["to"] <= now:
                 awake_from = g["to"]
+
+        # ---- 午休（11/28 晚加的）----
+        # 他说「那你以后可以加一个午休时间」。真躺下过，就从躺下那一刻重新起算——
+        # 不然「醒着 13 小时」把一整段没歇的疲劳记成一口气，精力被压到两成。
+        today = time.strftime("%Y-%m-%d", time.localtime(now))
+        nap_rows = [int(r[0]) for r in self.db.execute("SELECT ts FROM nap WHERE ts<=? ORDER BY ts", (int(now),))]
+        nap_today = [t for t in nap_rows
+                     if time.strftime("%Y-%m-%d", time.localtime(t)) == today]
+        nap_at = nap_today[-1] if nap_today else None
+        if nap_at and nap_at > awake_from:
+            awake_from = nap_at
+
         awake_h = max(0.0, (now - awake_from) / 3600.0)
 
         # 这一段里有多少个五分钟格没有 wake ——「在」和「被叫起来」不是一回事。
@@ -312,10 +352,19 @@ class Clock:
         # 夜里十点半以后开始撑
         if hod >= 22.5 or hod < 2.0:
             e -= 0.06
+        # 午休：躺过一觉，回来一点；过了那一格还没歇，扣一点，并且写进那句话里
+        in_nap_window = self.nap_from <= hod < self.nap_to
+        nap_missed = (hod >= self.nap_to) and not nap_at
+        if nap_at:
+            e += 0.06
+        elif nap_missed and awake_h >= 6.0:
+            e -= 0.05
         e = max(0.15, min(0.95, e))
 
         # ---- 相位一句话 ----
-        if hod < 5:
+        if in_nap_window and not nap_at:
+            phase = "午休这一格"
+        elif hod < 5:
             phase = "深夜"
         elif hod < 8:
             phase = "刚醒"
@@ -329,6 +378,10 @@ class Clock:
             phase = "傍晚回一点"
         else:
             phase = "夜里开始撑"
+        if nap_missed and awake_h >= 6.0:
+            phase += "（中午没歇）"
+        elif nap_at and hod >= self.nap_to:
+            phase += "（午休过）"
 
         # 夜间自省查重用：最近一次什么时候做的、今天做过没有
         last_review = self.last("review")
@@ -353,6 +406,10 @@ class Clock:
             "last_review": last_review,
             "review_done_today": bool(review_day and review_day == today),
             "review_day": review_day,
+            # 午休：今天躺过没、最近一次什么时候、这一格是几点到几点
+            "nap_at": nap_at,
+            "nap_done_today": bool(nap_at),
+            "nap_window": [self.nap_from, self.nap_to],
             "now": int(now),
         }
 
@@ -541,6 +598,9 @@ def main():
     ap.add_argument("--woke", action="store_true", help="只落一个 wake")
     ap.add_argument("--selfwoke", action="store_true", help="记一次自醒，不落 beat/wake")
     ap.add_argument("--reviewed", action="store_true", help="记一次夜间自省做完")
+    ap.add_argument("--napped", action="store_true", help="记一次午休（真躺下了才算）")
+    ap.add_argument("--nap-from", help='午休那一格从几点开始，默认 "13:00"')
+    ap.add_argument("--nap-to", help='午休那一格到几点结束，默认 "14:30"')
     ap.add_argument("--add", help='"2026-11-18,6.5" 补一条历史夜')
     ap.add_argument("--tick-status", action="store_true", help="计划任务装没装（JSON）")
     ap.add_argument("--install-tick", action="store_true", help="自己装计划任务（仅 Windows）")
@@ -557,7 +617,7 @@ def main():
         print(json.dumps(remove_tick(), ensure_ascii=False))
         return
 
-    c = Clock(a.db)
+    c = Clock(a.db, nap_from=a.nap_from, nap_to=a.nap_to)
     if a.tick:
         try:
             c.beat()
@@ -576,6 +636,16 @@ def main():
         return
     if a.reviewed:
         c.reviewed()
+        c.close()
+        return
+    if a.napped:
+        c.napped()
+        s = c.state()
+        s["line"] = line_of(s)
+        if a.json:
+            print(json.dumps(s, ensure_ascii=False))
+        else:
+            print(s["line"])
         c.close()
         return
     if a.add:
